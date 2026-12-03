@@ -1,9 +1,8 @@
-import { Types } from 'mongoose';
-import { Appointment } from '../models';
+import { dbRows, getSupabase } from './db';
 
 export type Slot = { startAt: Date; endAt: Date; mode: 'in_person' | 'video' };
 type ProfileLike = {
-  userId: Types.ObjectId;
+  userId: string;
   timezone?: string | null;
   availability: { dayOfWeek: number; start: string; end: string; mode: 'in_person' | 'video'; slotMinutes?: number | null }[];
 };
@@ -48,14 +47,12 @@ export async function getFreeSlots(profile: ProfileLike, date: string, mode: 'in
     }
   }
 
-  const booked = await Appointment.find({
-    doctorId: profile.userId,
-    status: { $in: ['pending', 'confirmed'] },
-    startAt: { $lt: dayEnd }, endAt: { $gt: dayStart },
-  }).select('startAt endAt').lean();
+  const booked = await dbRows(getSupabase().from('appointments').select('startAt,endAt')
+    .eq('doctorId', profile.userId).in('status', ['pending', 'confirmed'])
+    .lt('startAt', dayEnd.toISOString()).gt('endAt', dayStart.toISOString()));
 
   const now = Date.now();
   return candidates.filter(
-    (s) => s.startAt.getTime() > now && !booked.some((b) => b.startAt < s.endAt && b.endAt > s.startAt),
+    (s) => s.startAt.getTime() > now && !booked.some((b) => new Date(b.startAt) < s.endAt && new Date(b.endAt) > s.startAt),
   );
 }

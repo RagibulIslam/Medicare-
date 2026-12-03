@@ -3,20 +3,43 @@ import { createAppointmentSchema } from '../../../validators/schemas';
 import { verifyTriageToken } from '../../../lib/triage';
 import { getFreeSlots, localDate } from '../../../lib/slots';
 import { notify } from '../../../lib/notify';
-import { Appointment, Consultation, DoctorProfile } from '../../../models';
+import { dbResult, dbRows, getSupabase } from '../../../lib/db';
 import { randomBytes } from 'crypto';
+import { APPOINTMENT_STATUSES } from '../../../models/enums';
+import type { AppointmentRow } from '../../../lib/database.types';
+
+function isAppointmentStatus(value: string): value is AppointmentRow['status'] {
+  return APPOINTMENT_STATUSES.some((status) => status === value);
+}
 
 export const GET = route(async (req) => {
   const user = await requireUser();
   const status = req.nextUrl.searchParams.get('status');
-  const filter: Record<string, unknown> =
-    user.role === 'patient' ? { patientId: user.id } : user.role === 'doctor' ? { doctorId: user.id } : {};
-  if (status) filter.status = status;
-  const items = await Appointment.find(filter).sort({ startAt: -1 }).limit(100)
-    .populate('doctorId', 'name').populate('patientId', 'name').lean();
-  const cons = await Consultation.find({ appointmentId: { $in: items.map((i) => i._id) } }).select('_id appointmentId state').lean();
+  let itemsQuery = getSupabase().from('appointments').select('*').order('startAt', { ascending: false }).limit(100);
+  if (user.role === 'patient') itemsQuery = itemsQuery.eq('patientId', user.id);
+  if (user.role === 'doctor') itemsQuery = itemsQuery.eq('doctorId', user.id);
+  if (status) {
+    if (!isAppointmentStatus(status)) throw new HttpError(400, 'Invalid appointment status');
+    itemsQuery = itemsQuery.eq('status', status);
+  }
+  const items = await dbRows(itemsQuery);
+  if (!items.length) return { appointments: [] };
+  const [cons, users] = await Promise.all([
+    dbRows(getSupabase().from('consultations').select('_id,appointmentId,state')
+      .in('appointmentId', items.map((item) => item._id))),
+    dbRows(getSupabase().from('users').select('_id,name')
+      .in('_id', [...new Set(items.flatMap((item) => [item.doctorId, item.patientId]))])),
+  ]);
   const byAppt = new Map(cons.map((c) => [String(c.appointmentId), { id: String(c._id), state: c.state }]));
-  return { appointments: items.map((i) => ({ ...i, consultation: byAppt.get(String(i._id)) ?? null })) };
+  const byUser = new Map(users.map((row) => [row._id, { _id: row._id, name: row.name }]));
+  return {
+    appointments: items.map((item) => ({
+      ...item,
+      doctorId: byUser.get(item.doctorId) ?? item.doctorId,
+      patientId: byUser.get(item.patientId) ?? item.patientId,
+      consultation: byAppt.get(item._id) ?? null,
+    })),
+  };
 });
 
 export const POST = route(async (req) => {
@@ -24,8 +47,9 @@ export const POST = route(async (req) => {
   const input = await body(req, createAppointmentSchema);
   const doctorOid = oid(input.doctorId);
 
-  const profile = await DoctorProfile.findOne({ userId: doctorOid });
-  if (!profile || profile.license?.status !== 'verified') throw new HttpError(404, 'Doctor not available');
+  const profile = await dbResult(getSupabase().from('doctor_profiles').select('*')
+    .eq('userId', doctorOid).eq('licenseStatus', 'verified').maybeSingle());
+  if (!profile) throw new HttpError(404, 'Doctor not available');
 
   const isVideo = input.type === 'video_scheduled';
   if (isVideo) {
@@ -42,23 +66,28 @@ export const POST = route(async (req) => {
   if (!slot) throw new HttpError(409, 'That time slot is no longer available');
 
   // The unique index on (doctorId, startAt) is the final guard against two patients booking at once.
-  const appt = await Appointment.create({
+  const appt = await dbResult(getSupabase().from('appointments').insert({
     patientId: user.id, doctorId: doctorOid, type: input.type,
-    startAt: slot.startAt, endAt: slot.endAt, reason: input.reason,
+    startAt: slot.startAt.toISOString(), endAt: slot.endAt.toISOString(), reason: input.reason,
     status: isVideo ? 'confirmed' : 'pending',
-    triage: isVideo ? { acknowledgedAt: new Date(), redFlagsSelected: [], passed: true } : undefined,
+    triage: isVideo
+      ? { acknowledgedAt: new Date().toISOString(), redFlagsSelected: [], passed: true }
+      : { redFlagsSelected: [], passed: false },
     fee: profile.consultationFee, paymentStatus: 'unpaid',
-  });
+  }).select('*').single());
+  if (!appt) throw new HttpError(500, 'Appointment could not be created');
 
   let consultationId: string | undefined;
   if (isVideo) {
     try {
-      const c = await Consultation.create({
-        appointmentId: appt._id, patientId: user.id, doctorId: doctorOid, roomName: `consult_${randomBytes(12).toString('hex')}`,
-      });
-      consultationId = String(c._id);
+      const c = await dbResult(getSupabase().from('consultations').insert({
+        appointmentId: appt._id, patientId: user.id, doctorId: doctorOid,
+        roomName: `consult_${randomBytes(12).toString('hex')}`,
+      }).select('_id').single());
+      if (!c) throw new HttpError(500, 'Consultation could not be created');
+      consultationId = c._id;
     } catch (e) {
-      await Appointment.deleteOne({ _id: appt._id }); // no half-finished booking (NFR-SAF-4)
+      await dbResult(getSupabase().from('appointments').delete().eq('_id', appt._id));
       throw e;
     }
   }

@@ -2,6 +2,7 @@ import { route, body, requireUser, oid, HttpError, track } from '../../../../../
 import { prescriptionSchema } from '../../../../../validators/schemas';
 import { loadConsultation } from '../../../../../lib/consult';
 import { notify } from '../../../../../lib/notify';
+import { dbResult, getSupabase } from '../../../../../lib/db';
 
 // Issues (or re-issues) the e-prescription. PDF generation is added in Phase 3.
 export const POST = route(async (req, { params }) => {
@@ -10,12 +11,13 @@ export const POST = route(async (req, { params }) => {
   const { c } = await loadConsultation(user, params.id, 'doctor');
   if (!['in_progress', 'ended'].includes(c.state)) throw new HttpError(409, 'Prescriptions can be issued during or right after the call');
 
-  c.set('prescription.items', items);
-  c.set('prescription.issuedAt', new Date());
-  c.set('prescription.signedBy', oid(user.id));
-  await c.save();
+  const issuedAt = new Date().toISOString();
+  const prescription = { ...c.prescription, items, issuedAt, signedBy: oid(user.id) };
+  const saved = await dbResult(getSupabase().from('consultations').update({ prescription })
+    .eq('_id', c._id).in('state', ['in_progress', 'ended']).select('_id').maybeSingle());
+  if (!saved) throw new HttpError(409, 'Consultation changed while the prescription was being saved. Please retry.');
 
-  await notify(c.patientId, 'consultation', 'Your doctor issued a prescription.', `/consultation/${String(c._id)}/summary`);
+  await notify(c.patientId, 'consultation', 'Your doctor issued a prescription.', `/consultation/${c._id}/summary`);
   track(req, user, 'prescription.issue', 'Consultation', c._id);
-  return { issuedAt: c.prescription?.issuedAt, itemCount: items.length };
+  return { issuedAt, itemCount: items.length };
 });

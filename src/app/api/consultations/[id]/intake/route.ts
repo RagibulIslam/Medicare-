@@ -2,7 +2,9 @@ import { route, body, requireUser, HttpError, track } from '../../../../../lib/a
 import { intakeSchema } from '../../../../../validators/schemas';
 import { loadConsultation, withinJoinWindow } from '../../../../../lib/consult';
 import { notify } from '../../../../../lib/notify';
-import { Appointment, canTransition } from '../../../../../models';
+import { dbResult, getSupabase } from '../../../../../lib/db';
+import { encryptField } from '../../../../../lib/crypto';
+import { canTransition } from '../../../../../models/Consultation';
 
 // Patient enters the virtual waiting room: device check + symptoms/vitals form. State -> waiting.
 export const PUT = route(async (req, { params }) => {
@@ -10,26 +12,36 @@ export const PUT = route(async (req, { params }) => {
   const input = await body(req, intakeSchema);
   const { c } = await loadConsultation(user, params.id, 'patient');
 
-  const appt = await Appointment.findById(c.appointmentId);
+  const appt = await dbResult(getSupabase().from('appointments').select('*')
+    .eq('_id', c.appointmentId).maybeSingle());
   if (!appt || appt.status !== 'confirmed') throw new HttpError(409, 'This appointment is not confirmed');
   if (!['scheduled', 'waiting'].includes(c.state)) throw new HttpError(409, `Cannot update intake while consultation is ${c.state}`);
   if (!withinJoinWindow(appt)) {
     throw new HttpError(409, 'The waiting room opens shortly before your appointment time', { startAt: appt.startAt });
   }
 
-  c.set('intake.symptoms', input.symptoms);
-  c.set('intake.severity', input.severity);
-  c.set('intake.durationText', input.durationText);
-  c.set('intake.vitals', input.vitals ?? {});
-  c.set('intake.notes', input.notes); // encrypted by the schema setter
-  c.set('intake.submittedAt', new Date());
-  c.set('deviceCheck', { ...input.deviceCheck, passedAt: input.deviceCheck.camera || input.deviceCheck.mic ? new Date() : undefined });
-
   const wasScheduled = c.state === 'scheduled';
-  if (wasScheduled && canTransition(c.state, 'waiting')) c.state = 'waiting';
-  await c.save();
+  const nextState = wasScheduled && canTransition(c.state, 'waiting') ? 'waiting' : c.state;
+  const now = new Date().toISOString();
+  const updated = await dbResult(getSupabase().from('consultations').update({
+    state: nextState,
+    intake: {
+      ...c.intake,
+      symptoms: input.symptoms,
+      severity: input.severity ?? undefined,
+      durationText: input.durationText ?? undefined,
+      vitals: input.vitals ?? {},
+      notes: encryptField(input.notes) ?? null,
+      submittedAt: now,
+    },
+    deviceCheck: {
+      ...input.deviceCheck,
+      passedAt: input.deviceCheck.camera || input.deviceCheck.mic ? now : null,
+    },
+  }).eq('_id', c._id).in('state', ['scheduled', 'waiting']).select('state').maybeSingle());
+  if (!updated) throw new HttpError(409, 'Consultation changed while the intake was being saved. Please retry.');
 
   if (wasScheduled) await notify(c.doctorId, 'consultation', 'A patient is in your waiting room.', '/doctor');
   track(req, user, 'consultation.intake', 'Consultation', c._id);
-  return { state: c.state };
+  return { state: updated.state };
 });

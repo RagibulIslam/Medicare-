@@ -6,8 +6,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'crypto';
  *
  * IMPORTANT LIMITS
  *  - Encrypted fields cannot be searched, sorted or indexed. Keep searchable data in plain fields.
- *  - Getters do not run on .lean() queries; use normal documents (or call decryptField yourself).
- *  - For stronger guarantees (per-field keys, rotation) move to MongoDB CSFLE / Queryable Encryption later.
+ *  - Database reads must explicitly call decryptField for fields that use this format.
+ *  - For stronger guarantees, use a managed key service with rotation.
  */
 const PREFIX = 'enc:v1:';
 
@@ -19,7 +19,7 @@ function getKey(): Buffer {
   return key;
 }
 
-export function encryptField(value: unknown): unknown {
+export function encryptField(value: string | null | undefined): string | null | undefined {
   if (typeof value !== 'string' || value === '') return value;
   if (value.startsWith(PREFIX)) return value; // already encrypted
   const iv = randomBytes(12);
@@ -29,7 +29,7 @@ export function encryptField(value: unknown): unknown {
   return `${PREFIX}${iv.toString('base64')}:${tag.toString('base64')}:${enc.toString('base64')}`;
 }
 
-export function decryptField(value: unknown): unknown {
+export function decryptField(value: string | null | undefined): string | null | undefined {
   if (typeof value !== 'string' || !value.startsWith(PREFIX)) return value;
   const [ivB64, tagB64, dataB64] = value.slice(PREFIX.length).split(':');
   const decipher = createDecipheriv('aes-256-gcm', getKey(), Buffer.from(ivB64, 'base64'));
@@ -37,6 +37,3 @@ export function decryptField(value: unknown): unknown {
   const dec = Buffer.concat([decipher.update(Buffer.from(dataB64, 'base64')), decipher.final()]);
   return dec.toString('utf8');
 }
-
-/** Use as a Mongoose field definition: { diagnosis: encryptedString } */
-export const encryptedString = { type: String, set: encryptField, get: decryptField } as const;

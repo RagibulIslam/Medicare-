@@ -1,8 +1,7 @@
 import type { NextAuthOptions } from 'next-auth';
 import CredentialsProvider from 'next-auth/providers/credentials';
-import { connectDB } from './db';
+import { dbResult, getSupabase } from './db';
 import { verifyPassword } from './password';
-import { User } from '../models';
 import type { Role } from '../models/enums';
 
 const MAX_FAILS = 5;
@@ -21,30 +20,29 @@ export const authOptions: NextAuthOptions = {
         const password = credentials?.password;
         if (!email || !password) return null;
 
-        await connectDB();
-        const user = await User.findOne({ email }).select('+passwordHash');
+        const user = await dbResult(
+          getSupabase().from('users').select('*').eq('email', email).maybeSingle(),
+        );
         if (!user || !user.passwordHash) return null;
 
-        if (user.lockedUntil && user.lockedUntil > new Date()) {
+        if (user.lockedUntil && new Date(user.lockedUntil) > new Date()) {
           throw new Error('Account temporarily locked. Try again in a few minutes.');
         }
         if (user.status !== 'active') throw new Error('This account is not active.');
 
         const ok = await verifyPassword(password, user.passwordHash);
         if (!ok) {
-          user.failedLogins = (user.failedLogins ?? 0) + 1;
-          if (user.failedLogins >= MAX_FAILS) {
-            user.lockedUntil = new Date(Date.now() + LOCK_MS);
-            user.failedLogins = 0;
-          }
-          await user.save();
+          await dbResult(getSupabase().rpc('record_login_failure', {
+            p_user_id: user._id,
+            p_max_fails: MAX_FAILS,
+            p_lock_until: new Date(Date.now() + LOCK_MS).toISOString(),
+          }));
           return null;
         }
-        user.failedLogins = 0;
-        user.lockedUntil = undefined;
-        user.lastLoginAt = new Date();
-        await user.save();
-        return { id: String(user._id), email: user.email, name: user.name, role: user.role as Role };
+        await dbResult(getSupabase().from('users').update({
+          failedLogins: 0, lockedUntil: null, lastLoginAt: new Date().toISOString(),
+        }).eq('_id', user._id));
+        return { id: user._id, email: user.email, name: user.name, role: user.role as Role };
       },
     }),
   ],

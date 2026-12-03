@@ -1,6 +1,12 @@
-import { Notification } from '../models';
+import { dbResult, getSupabase } from './db';
 
 /** Keep messages free of clinical detail. Never throws. */
 export async function notify(userId: unknown, type: 'appointment' | 'consultation' | 'payment' | 'system', message: string, link?: string) {
-  try { await Notification.create({ userId, type, message, link }); } catch (e) { console.error('[notify failed]', e); }
+  try {
+    await dbResult(getSupabase().from('notifications').insert({
+      userId: String(userId), type, message, link: link ?? null,
+    }));
+  } catch (e) {
+    console.error('[notify failed]', e);
+  }
 }

@@ -1,8 +1,6 @@
 import { route } from '../../../lib/api';
 export const dynamic = 'force-dynamic';
-import { DoctorProfile, User } from '../../../models';
-
-const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+import { dbRows, getSupabase } from '../../../lib/db';
 
 // Public: guests can search. Only verified doctors appear; license details are never exposed.
 export const GET = route(async (req) => {
@@ -11,19 +9,24 @@ export const GET = route(async (req) => {
   const specialty = sp.get('specialty')?.trim().slice(0, 60);
   const telemedicine = sp.get('telemedicine') === 'true';
 
-  const filter: Record<string, unknown> = { 'license.status': 'verified' };
-  if (specialty) filter.specialization = new RegExp(escapeRegex(specialty), 'i');
-  if (telemedicine) filter.telemedicineEnabled = true;
-  if (q) {
-    const users = await User.find({ role: 'doctor', status: 'active', name: new RegExp(escapeRegex(q), 'i') }).select('_id').lean();
-    filter.userId = { $in: users.map((u) => u._id) };
-  }
+  const escapeLike = (value: string) => value.replace(/[\\%_]/g, '\\$&');
+  let usersQuery = getSupabase().from('users').select('_id,name')
+    .eq('role', 'doctor').eq('status', 'active').order('name').limit(100);
+  if (q) usersQuery = usersQuery.ilike('name', `%${escapeLike(q)}%`);
+  const users = await dbRows(usersQuery);
+  if (!users.length) return { doctors: [] };
 
-  const profiles = await DoctorProfile.find(filter).select('-license').populate('userId', 'name').limit(50).lean();
+  let profilesQuery = getSupabase().from('doctor_profiles')
+    .select('_id,userId,specialization,qualifications,experienceYears,consultationFee,bio,photoUrl,telemedicineEnabled,isOnline')
+    .eq('licenseStatus', 'verified').in('userId', users.map((u) => u._id)).limit(50);
+  if (specialty) profilesQuery = profilesQuery.ilike('specialization', `%${escapeLike(specialty)}%`);
+  if (telemedicine) profilesQuery = profilesQuery.eq('telemedicineEnabled', true);
+  const profiles = await dbRows(profilesQuery);
+  const names = new Map(users.map((u) => [u._id, u.name]));
   return {
     doctors: profiles.map((p) => ({
-      doctorId: String((p.userId as unknown as { _id: unknown })._id),
-      name: (p.userId as unknown as { name: string }).name,
+      doctorId: p.userId,
+      name: names.get(p.userId) ?? '',
       specialization: p.specialization, qualifications: p.qualifications, experienceYears: p.experienceYears,
       consultationFee: p.consultationFee, bio: p.bio, photoUrl: p.photoUrl,
       telemedicineEnabled: p.telemedicineEnabled, isOnline: p.isOnline,
