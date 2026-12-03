@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { route, body, requireUser, rateLimit, HttpError } from '../../../lib/api';
-import { GoogleGenAI } from '@google/genai';
+import { GoogleGenAI, type Content } from '@google/genai';
 
 // ---- Safety utilities ----------------------------------------------
 // Very basic emergency keyword lists – can be extended.
@@ -82,34 +82,29 @@ export const POST = route(async (req) => {
   }
 
   const genAI = new GoogleGenAI({ apiKey });
-  // @ts-ignore
-const model = genAI.getGenerativeModel({ model: modelName });
-
-  // Build chat structure for Gemini
-  const messages = [
-    {
-      role: 'system',
-      parts: [
-        {
-          text: 'You are an AI healthcare assistant. Provide general health information and symptom guidance. Do not diagnose or prescribe medication. Encourage users to consult qualified healthcare professionals. Respond in the same language as the user. Keep responses brief and accessible for patients. Always state that you are an AI assistant, not a doctor.',
-        },
-      ],
-    },
-    // previous conversation
-    ...chatHistory.map((m) => ({ role: m.role as any, parts: [{ text: m.text }] })),
+  const contents: Content[] = [
+    ...chatHistory.map((message) => ({
+      role: message.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: message.text }],
+    })),
     { role: 'user', parts: [{ text }] },
   ];
 
   try {
-    const result = await model.generateContent(messages);
-    const aiContent = result.response;
-    const reply = aiContent.text();
+    const result = await genAI.models.generateContent({
+      model: modelName,
+      contents,
+      config: {
+        systemInstruction: 'You are an AI healthcare assistant. Provide general health information and symptom guidance. Do not diagnose or prescribe medication. Encourage users to consult qualified healthcare professionals. Respond in the same language as the user. Keep responses brief and accessible for patients. Always state that you are an AI assistant, not a doctor.',
+      },
+    });
+    const reply = result.text;
     if (!reply) {
       throw new Error('Empty reply from Gemini');
     }
     return { ok: true, text: reply };
-  } catch (e: any) {
+  } catch (e: unknown) {
     console.error('[Gemini error]', e);
-    throw new HttpError(502, 'AI service unavailable', e?.message);
+    throw new HttpError(502, 'AI service unavailable');
   }
 });

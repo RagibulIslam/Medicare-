@@ -310,7 +310,10 @@ button.danger:hover, .btn.danger:hover {
   display: flex; align-items: flex-start; gap: var(--sp-sm);
   font-size: 0.875rem; color: var(--ink-mid); cursor: pointer;
 }
-.check input[type="checkbox"] { margin-top: 3px; accent-color: var(--green); }
+.check input[type="checkbox"] {
+  width: 1.125rem; height: 1.125rem; flex: 0 0 1.125rem;
+  margin-top: 3px; padding: 0; appearance: auto; accent-color: var(--green);
+}
 
 input, textarea, select {
   width: 100%;
