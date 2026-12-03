@@ -61,6 +61,9 @@ create table if not exists public.patient_profiles (
   allergies text[] not null default '{}',
   "chronicConditions" text[] not null default '{}'
 );
+alter table public.patient_profiles
+  alter column allergies set default '{}',
+  alter column "chronicConditions" set default '{}';
 
 create table if not exists public.appointments (
   "_id" text primary key default gen_random_uuid()::text,
@@ -322,3 +325,16 @@ alter table public.consultations enable row level security;
 alter table public.medical_records enable row level security;
 alter table public.notifications enable row level security;
 alter table public.audit_logs enable row level security;
+
+grant usage on schema public to service_role;
+grant all privileges on table
+  public.users,
+  public.departments,
+  public.doctor_profiles,
+  public.patient_profiles,
+  public.appointments,
+  public.consultations,
+  public.medical_records,
+  public.notifications,
+  public.audit_logs
+to service_role;

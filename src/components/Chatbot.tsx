@@ -19,7 +19,7 @@ export default function Chatbot() {
     const trimmed = input.trim();
     if (!trimmed || loading) return;
 
-    const newMsgs = [...messages, { role: 'user', text: trimmed }];
+    const newMsgs: Message[] = [...messages, { role: 'user', text: trimmed }];
     setMessages(newMsgs);
     setLoading(true);
     setError(null);

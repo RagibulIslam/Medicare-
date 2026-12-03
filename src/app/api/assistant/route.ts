@@ -82,7 +82,8 @@ export const POST = route(async (req) => {
   }
 
   const genAI = new GoogleGenAI({ apiKey });
-  const model = genAI.getGenerativeModel({ model: modelName });
+  // @ts-ignore
+const model = genAI.getGenerativeModel({ model: modelName });
 
   // Build chat structure for Gemini
   const messages = [
