@@ -136,7 +136,7 @@ export const POST = route(async (req) => {
   }
 
   const apiKey = process.env.GEMINI_API_KEY;
-  const modelName = process.env.GEMINI_MODEL ?? 'gemini-3.8-flash';
+  const modelName = process.env.GEMINI_MODEL ?? 'gemini-3.5-flash';
   if (!apiKey) {
     throw new HttpError(500, 'Gemini API key not configured in environment');
   }
@@ -150,18 +150,27 @@ export const POST = route(async (req) => {
     { role: 'user', parts: [{ text }] },
   ];
 
-  let generated: AsyncGenerator<GenerateContentResponse>;
-  try {
-    generated = await genAI.models.generateContentStream({
-      model: modelName,
-      contents,
-      config: {
-        systemInstruction: 'You are an AI healthcare assistant. Provide general health information and symptom guidance. Do not diagnose or prescribe medication. Encourage users to consult qualified healthcare professionals. Respond in the same language as the user. Keep responses brief and accessible for patients. Always state that you are an AI assistant, not a doctor.',
-      },
-    });
-  } catch (error: unknown) {
-    console.error('[Gemini error]', error);
-    throw new HttpError(502, geminiErrorMessage(error));
+  let generated: AsyncGenerator<GenerateContentResponse> | undefined;
+  const fallbackModel = 'gemini-3.5-flash';
+  const modelCandidates = modelName === fallbackModel ? [modelName] : [modelName, fallbackModel];
+  let lastError: unknown;
+  for (const candidate of modelCandidates) {
+    try {
+      generated = await genAI.models.generateContentStream({
+        model: candidate,
+        contents,
+        config: {
+          systemInstruction: 'You are an AI healthcare assistant. Provide general health information and symptom guidance. Do not diagnose or prescribe medication. Encourage users to consult qualified healthcare professionals. Respond in the same language as the user. Keep responses brief and accessible for patients. Always state that you are an AI assistant, not a doctor.',
+        },
+      });
+      break;
+    } catch (error: unknown) {
+      lastError = error;
+      console.error(`[Gemini error: ${candidate}]`, error);
+    }
+  }
+  if (!generated) {
+    throw new HttpError(502, geminiErrorMessage(lastError));
   }
 
   const encoder = new TextEncoder();

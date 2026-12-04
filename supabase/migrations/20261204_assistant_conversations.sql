@@ -4,6 +4,7 @@ create table if not exists public.assistant_conversations (
   "createdAt" timestamptz not null default now(),
   "updatedAt" timestamptz not null default now()
 );
+grant select, insert, update, delete on public.assistant_conversations to service_role;
 
 create or replace function public.touch_updated_at()
 returns trigger

@@ -117,6 +117,7 @@ create table if not exists public.assistant_conversations (
   "createdAt" timestamptz not null default now(),
   "updatedAt" timestamptz not null default now()
 );
+grant select, insert, update, delete on public.assistant_conversations to service_role;
 
 create table if not exists public.medical_records (
   "_id" text primary key default gen_random_uuid()::text,
