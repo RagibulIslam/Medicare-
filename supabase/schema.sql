@@ -111,6 +111,13 @@ create table if not exists public.consultations (
 create index if not exists consultations_doctor_state_created_idx on public.consultations("doctorId", state, "createdAt" desc);
 create index if not exists consultations_patient_created_idx on public.consultations("patientId", "createdAt" desc);
 
+create table if not exists public.assistant_conversations (
+  "userId" text primary key references public.users("_id") on delete cascade,
+  messages text not null,
+  "createdAt" timestamptz not null default now(),
+  "updatedAt" timestamptz not null default now()
+);
+
 create table if not exists public.medical_records (
   "_id" text primary key default gen_random_uuid()::text,
   "createdAt" timestamptz not null default now(),
@@ -180,6 +187,8 @@ drop trigger if exists appointments_touch_updated_at on public.appointments;
 create trigger appointments_touch_updated_at before update on public.appointments for each row execute function public.touch_updated_at();
 drop trigger if exists consultations_touch_updated_at on public.consultations;
 create trigger consultations_touch_updated_at before update on public.consultations for each row execute function public.touch_updated_at();
+drop trigger if exists assistant_conversations_touch_updated_at on public.assistant_conversations;
+create trigger assistant_conversations_touch_updated_at before update on public.assistant_conversations for each row execute function public.touch_updated_at();
 drop trigger if exists medical_records_touch_updated_at on public.medical_records;
 create trigger medical_records_touch_updated_at before update on public.medical_records for each row execute function public.touch_updated_at();
 drop trigger if exists notifications_touch_updated_at on public.notifications;

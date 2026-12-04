@@ -156,6 +156,13 @@ export type NotificationRow = BaseRow & {
   readAt: string | null;
 };
 
+export type AssistantConversationRow = {
+  userId: string;
+  messages: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type AuditLogRow = {
   _id: string;
   actorId: string | null;
@@ -179,6 +186,7 @@ export type Database = {
       consultations: Table<ConsultationRow>;
       medical_records: Table<MedicalRecordRow>;
       notifications: Table<NotificationRow>;
+      assistant_conversations: Table<AssistantConversationRow>;
       audit_logs: Table<AuditLogRow>;
     };
     Views: Record<string, never>;

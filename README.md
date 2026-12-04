@@ -15,6 +15,10 @@ Stack: Next.js 14 (App Router) · TypeScript · Supabase Postgres · NextAuth ·
    npm run dev
    ```
 
+For an existing Supabase project, run [`supabase/migrations/20261204_assistant_conversations.sql`](./supabase/migrations/20261204_assistant_conversations.sql) to enable encrypted assistant chat history. Set `GEMINI_API_KEY` to enable Gemini responses.
+
+The assistant sends each question and up to 20 recent conversation messages to Google Gemini. Saved chat history is encrypted with `FIELD_ENCRYPTION_KEY`.
+
 `npm run seed` inserts fake development accounts only when the database has no users. Set `SEED_PASSWORD` to choose their password. `npm run seed:reset` truncates the database and reseeds it; use it only on a development project.
 
 ## Migrating an existing MongoDB database
@@ -45,6 +49,7 @@ waiting room -> Pay (test mode) -> dr.rahman logs in -> `/doctor` -> Open and ad
 1. Import `RagibulIslam/Medicare-` in Vercel and set **Root Directory** to `medicare-plus`.
 2. Keep **Framework Preset** as `Next.js`.
 3. Apply `supabase/schema.sql` to the Supabase project before deploying.
+   - On an existing project, run [`supabase/migrations/20261204_assistant_conversations.sql`](./supabase/migrations/20261204_assistant_conversations.sql) as well.
 4. Add these values in Vercel **Project Settings -> Environment Variables**:
    - `SUPABASE_URL`
    - `SUPABASE_SERVICE_ROLE_KEY`
